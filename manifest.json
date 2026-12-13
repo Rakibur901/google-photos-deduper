@@ -1,0 +1,52 @@
+{
+  "manifest_version": 3,
+  "name": "Google Photos Deduper (95–100% Visual Match)",
+  "version": "1.3.2",
+  "description": "Cross-browser, AES-256-GCM encrypted visual duplicate finder (95–100% match) and hands-free Trash cleaner for Google Photos.",
+  "permissions": [
+    "tabs",
+    "storage",
+    "unlimitedStorage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://photos.google.com/*",
+    "https://*.googleusercontent.com/*",
+    "https://*.usercontent.google.com/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; img-src 'self' https://*.googleusercontent.com https://*.usercontent.google.com blob: data:; connect-src 'self' https://photos.google.com https://*.googleusercontent.com https://*.usercontent.google.com;"
+  },
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "src/popup.html",
+    "default_title": "Google Photos Deduper",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://photos.google.com/*"
+      ],
+      "js": [
+        "src/content.js"
+      ],
+      "css": [
+        "src/content.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Google Photos Deduper — Review &amp; Bulk Trash</title>
+  <link rel="stylesheet" href="dashboard.css" />
+</head>
+<body>
+  <!-- Locked Vault Overlay (shown when Passphrase Vault is locked) -->
+  <div id="vaultLockScreen" class="lock-screen hidden">
+    <div class="lock-card">
+      <div class="lock-icon">🔐</div>
+      <h2>Encrypted Vault is Locked</h2>
+      <p class="lock-desc">
+        Your scanned photo fingerprints, URLs, and metadata are encrypted with <strong>AES-256-GCM</strong>
+        and protected by your <strong>PBKDF2-SHA256</strong> passphrase. Enter your passphrase to unlock for this browser session.
+      </p>
+      <form id="unlockForm" class="lock-form">
+        <input type="password" id="unlockPassInput" placeholder="Enter Vault Passphrase" autocomplete="current-password" required />
+        <button type="submit" id="btnUnlockSubmit" class="btn btn-primary">Unlock Vault</button>
+      </form>
+      <div id="unlockError" class="form-error hidden"></div>
+      <div class="lock-footer">
+        <button id="btnLockShred" class="btn btn-danger-ghost btn-sm" type="button">
+          Forgot Passphrase? Crypto-Shred &amp; Reset Vault
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="app" id="mainApp">
+    <!-- Top Navigation Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="logo">GP</div>
+        <div>
+          <h1>Google Photos Deduper</h1>
+          <p class="subtitle">Cross-browser 95–100% visual duplicate finder · AES-256-GCM encrypted local storage</p>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <button id="btnSecurity" class="btn btn-security" title="Security, Encryption & Passphrase Vault Settings">
+          <span class="sec-dot" id="secDot"></span>
+          <span id="secBtnLabel">AES-256-GCM Encrypted</span>
+        </button>
+        <button id="btnLockNow" class="btn btn-secondary hidden" title="Lock Passphrase Vault immediately">Lock Vault</button>
+        <button id="btnRefresh" class="btn btn-secondary">Reload Scan Data</button>
+        <button id="btnExportCsv" class="btn btn-secondary">Export CSV</button>
+        <button id="btnClearDb" class="btn btn-danger-ghost">Clear Index</button>
+      </div>
+    </header>
+
+    <!-- Firefox / Safari Host Permission Prompt Banner -->
+    <section id="hostPermBanner" class="perm-banner hidden">
+      <div>
+        <strong>Browser Permission Needed:</strong> Grant access to <code>photos.google.com</code> and <code>*.googleusercontent.com</code> so thumbnails and scans work on this browser.
+      </div>
+      <button id="btnDashGrantPerms" class="btn btn-primary btn-sm">Grant Google Photos Access</button>
+    </section>
+
+    <!-- Live Scan / Enrich / Trash Status Banner -->
+    <section id="liveBanner" class="live-banner hidden">
+      <div class="live-banner-main">
+        <div class="live-dot" id="liveDot"></div>
+        <div class="live-info">
+          <div class="live-title" id="liveTitle">Working...</div>
+          <div class="live-sub" id="liveSub"></div>
+        </div>
+        <div class="live-actions" id="liveActions"></div>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="liveProgressFill"></div>
+      </div>
+      <div id="trashLogBox" class="trash-log hidden"></div>
+    </section>
+
+    <!-- KPI Cards -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Scanned Active Photos</div>
+        <div class="kpi-value" id="kpiTotal">0</div>
+        <div class="kpi-meta" id="kpiElapsed">Ready</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Duplicate Groups Found</div>
+        <div class="kpi-value accent-blue" id="kpiGroups">0</div>
+        <div class="kpi-meta" id="kpiDupCount">0 duplicate copies</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Selected to Move to Trash</div>
+        <div class="kpi-value accent-red" id="kpiSelected">0</div>
+        <div class="kpi-meta" id="kpiSavings">Click cards to toggle KEEP / TRASH</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Already Moved to Trash</div>
+        <div class="kpi-value accent-green" id="kpiTrashed">0</div>
+        <div class="kpi-meta">Recoverable for 60 days in Google Photos</div>
+      </div>
+    </section>
+
+    <!-- Controls Bar -->
+    <section class="controls-card">
+      <div class="control-group threshold-group">
+        <div class="control-label-row">
+          <label for="thresholdSlider">Visual Match Threshold</label>
+          <span class="threshold-badge" id="thresholdDisplay">95.0%</span>
+        </div>
+        <input type="range" id="thresholdSlider" min="85" max="100" step="0.5" value="95" />
+        <div class="preset-pills">
+          <button class="pill" data-threshold="100">100% Exact</button>
+          <button class="pill" data-threshold="98">98%+ Near-Exact</button>
+          <button class="pill active" data-threshold="95">95%+ Identical</button>
+          <button class="pill" data-threshold="90">90%+ Similar</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <label for="keepRuleSelect">Default "Keep" Rule</label>
+        <select id="keepRuleSelect">
+          <option value="highest_res" selected>Keep highest resolution (oldest if tied)</option>
+          <option value="oldest">Keep oldest photo</option>
+          <option value="newest">Keep newest photo</option>
+          <option value="manual">Manual (don't pre-select)</option>
+        </select>
+        <div class="control-hint">Applied automatically to every duplicate group.</div>
+      </div>
+
+      <div class="control-group actions-group">
+        <label>Tools &amp; Selection</label>
+        <div class="btn-wrap">
+          <button id="btnEnrichRes" class="btn btn-secondary" title="Fetch exact original resolution & file size for photos inside duplicate groups">
+            Check Exact Resolutions
+          </button>
+          <button id="btnAutoSelect" class="btn btn-secondary">Re-Apply Keep Rule</button>
+          <button id="btnClearSel" class="btn btn-secondary">Unselect All</button>
+          <button id="btnToggleDismissed" class="btn btn-secondary hidden" title="View or restore groups you dismissed to keep in Google Photos">
+            Dismissed (0)
+          </button>
+        </div>
+        <div class="control-hint" id="enrichHint">
+          Checks full-size pixel dimensions &amp; MB only on matched duplicates.
+        </div>
+      </div>
+    </section>
+
+    <!-- Pagination Top -->
+    <section id="paginationTop" class="pagination hidden">
+      <div class="page-summary" id="pageSummary">Showing 1–25 of 0 groups</div>
+      <div class="page-controls">
+        <button id="btnPrevTop" class="btn btn-secondary btn-sm">&larr; Previous</button>
+        <span id="pageIndicatorTop" class="page-indicator">Page 1 / 1</span>
+        <button id="btnNextTop" class="btn btn-secondary btn-sm">Next &rarr;</button>
+      </div>
+    </section>
+
+    <!-- Groups Gallery -->
+    <main id="groupsContainer" class="groups-container">
+      <div class="empty-state" id="emptyState">
+        <div class="empty-icon">📷</div>
+        <h2 id="emptyTitle">No photos scanned yet</h2>
+        <p id="emptyDesc">
+          Open photos.google.com, click the Google Photos Deduper extension icon in your browser toolbar, and click Scan Current Google Photos Tab.
+        </p>
+        <button id="btnGoPhotos" class="btn btn-primary">Open photos.google.com</button>
+      </div>
+    </main>
+
+    <!-- Pagination Bottom -->
+    <section id="paginationBottom" class="pagination hidden">
+      <div class="page-summary" id="pageSummaryBottom"></div>
+      <div class="page-controls">
+        <button id="btnPrevBottom" class="btn btn-secondary btn-sm">&larr; Previous</button>
+        <span id="pageIndicatorBottom" class="page-indicator">Page 1 / 1</span>
+        <button id="btnNextBottom" class="btn btn-secondary btn-sm">Next &rarr;</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Sticky Bulk-Trash Action Bar -->
+  <footer class="sticky-footer" id="stickyFooter">
+    <div class="footer-left">
+      <span class="safety-badge">Safe Mode</span>
+      <span class="footer-note">
+        Deleted copies go to <strong>Google Photos Trash</strong> (recoverable for 60 days — never permanently erased).
+      </span>
+    </div>
+    <div class="footer-right">
+      <button id="btnTestOne" class="btn btn-secondary" disabled title="Test the automated trash runner on just the first selected duplicate so you can watch it work">
+        Test on 1 Photo
+      </button>
+      <button id="btnBulkTrash" class="btn btn-danger" disabled>
+        Move 0 Selected to Trash
+      </button>
+    </div>
+  </footer>
+
+  <!-- Security & Privacy Vault Modal -->
+  <div id="securityModal" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide">
+      <div class="compare-header">
+        <h2>Security, Encryption &amp; Privacy</h2>
+        <button id="btnCloseSecurity" class="btn btn-secondary btn-sm">Close &times;</button>
+      </div>
+
+      <div class="sec-grid">
+        <div class="sec-item">
+          <div class="sec-item-label">At-Rest Encryption</div>
+          <div class="sec-item-val">AES-256-GCM (fresh 96-bit IV + AAD per record)</div>
+        </div>
+        <div class="sec-item">
+          <div class="sec-item-label">Database Key Blinding</div>
+          <div class="sec-item-val">HMAC-SHA-256 (zero plaintext Google Photo IDs on disk)</div>
+        </div>
+        <div class="sec-item">
+          <div class="sec-item-label">Key Derivation</div>
+          <div class="sec-item-val">PBKDF2-HMAC-SHA256 (310,000 iterations)</div>
+        </div>
+        <div class="sec-item">
+          <div class="sec-item-label">Network &amp; Privacy</div>
+          <div class="sec-item-val">100% Local · Strict CSP · Zero telemetry · Strict Google HTTPS allowlist</div>
+        </div>
+        <div class="sec-item">
+          <div class="sec-item-label">Detected Browser</div>
+          <div class="sec-item-val" id="secBrowserInfo">Detecting...</div>
+        </div>
+        <div class="sec-item">
+          <div class="sec-item-label">Vault Mode</div>
+          <div class="sec-item-val" id="secVaultMode">Automatic Device-Bound Key (Non-Extractable)</div>
+        </div>
+      </div>
+
+      <!-- Enable Passphrase Section (visible in Auto Mode) -->
+      <div id="secEnablePassBox" class="vault-box">
+        <h3>Enable Optional Master Passphrase Lock</h3>
+        <p class="vault-desc">
+          On shared devices, wrap your encryption key with a strong passphrase. When locked or when the browser closes, the key is wiped from memory so local disk files cannot be decrypted without your passphrase.
+        </p>
+        <div class="vault-inputs">
+          <input type="password" id="newPassInput" placeholder="New passphrase (min 8 characters)" autocomplete="new-password" />
+          <input type="password" id="newPassConfirm" placeholder="Confirm passphrase" autocomplete="new-password" />
+        </div>
+        <button id="btnEnablePass" class="btn btn-primary btn-sm">Enable Passphrase Lock</button>
+      </div>
+
+      <!-- Manage Passphrase Section (visible in Passphrase Mode) -->
+      <div id="secManagePassBox" class="vault-box hidden">
+        <h3>Passphrase Vault Active</h3>
+        <p class="vault-desc">
+          Your vault key is wrapped with PBKDF2-SHA256 (310,000 iterations) and kept only in volatile session memory while unlocked.
+        </p>
+        <div class="btn-wrap">
+          <button id="btnModalLockNow" class="btn btn-primary btn-sm">Lock Vault Now</button>
+        </div>
+        <div class="vault-divider"></div>
+        <div class="vault-inputs">
+          <input type="password" id="curPassInput" placeholder="Current passphrase" autocomplete="current-password" />
+          <input type="password" id="changePassInput" placeholder="New passphrase (optional, to change)" autocomplete="new-password" />
+        </div>
+        <div class="btn-wrap">
+          <button id="btnChangePass" class="btn btn-secondary btn-sm">Change Passphrase</button>
+          <button id="btnDisablePass" class="btn btn-danger-ghost btn-sm">Switch Back to Auto Key</button>
+        </div>
+      </div>
+
+      <div id="secFeedback" class="form-feedback hidden"></div>
+
+      <div class="vault-danger-zone">
+        <div>
+          <strong>Crypto-Shred All Extension Data</strong>
+          <div class="control-hint">Permanently destroys all encryption keys and local fingerprints (does NOT touch your Google Photos).</div>
+        </div>
+        <button id="btnCryptoShred" class="btn btn-danger-ghost btn-sm">Crypto-Shred Vault</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bulk-Trash Confirmation Modal -->
+  <div id="confirmModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h2>Confirm Bulk Move to Trash</h2>
+      <p id="confirmBody" class="modal-body"></p>
+      <div class="modal-callout">
+        <strong>Fast Batch Mode:</strong> The extension multi-selects up to <strong>100 duplicates at once</strong> on your Google Photos grid (verifying every photo ID &amp; selection count) and moves the entire batch to <strong>Trash in one click</strong>. Any items not on that grid view finish automatically in 4 parallel tabs. Items stay recoverable in Google Photos Trash for 60 days.
+      </div>
+      <div class="modal-warning hidden" id="confirmAllDeletedWarn">
+        ⚠️ Warning: In <span id="allDeletedCount">0</span> group(s), ALL copies are marked for Trash (no kept copy). You may want to cancel and keep at least one copy per group.
+      </div>
+      <div class="modal-actions">
+        <button id="btnCancelConfirm" class="btn btn-secondary">Cancel</button>
+        <button id="btnProceedConfirm" class="btn btn-danger">Start Moving to Trash</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Side-by-Side Zoom Compare Modal -->
+  <div id="compareModal" class="modal-backdrop hidden">
+    <div class="compare-card">
+      <div class="compare-header">
+        <h2 id="compareTitle">Side-by-Side Visual Comparison</h2>
+        <button id="btnCloseCompare" class="btn btn-secondary btn-sm">Close &times;</button>
+      </div>
+      <div class="compare-grid">
+        <div class="compare-pane">
+          <div class="compare-pane-head">
+            <span class="badge-keep">KEPT REFERENCE</span>
+            <span id="compareLeftMeta" class="compare-meta"></span>
+          </div>
+          <div class="compare-img-wrap">
+            <img id="compareLeftImg" alt="Kept photo" referrerpolicy="no-referrer" />
+          </div>
+        </div>
+        <div class="compare-pane">
+          <div class="compare-pane-head">
+            <span id="compareRightBadge" class="badge-trash">DUPLICATE</span>
+            <span id="compareRightMeta" class="compare-meta"></span>
+          </div>
+          <div class="compare-img-wrap">
+            <img id="compareRightImg" alt="Duplicate photo" referrerpolicy="no-referrer" />
+          </div>
+        </div>
+      </div>
+      <div class="compare-footer">
+        <div id="compareSimText" class="compare-sim"></div>
+        <div class="compare-footer-btns">
+          <a id="compareOpenLink" class="btn btn-secondary btn-sm" target="_blank" rel="noopener noreferrer">Open in Google Photos</a>
+          <button id="compareToggleBtn" class="btn btn-primary btn-sm">Toggle Keep / Trash</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="dashboard.js"></script>
+</body>
+</html>

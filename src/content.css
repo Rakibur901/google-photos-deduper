@@ -1,0 +1,108 @@
+/* Floating status HUD injected on photos.google.com during active scans */
+#gp-deduper-hud {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 2147483647;
+  width: 310px;
+  background: #181a20;
+  color: #f3f5f8;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+#gp-deduper-hud .gp-hud-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+#gp-deduper-hud .gp-hud-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #8e96a8;
+  flex-shrink: 0;
+}
+
+#gp-deduper-hud .gp-hud-dot.active {
+  background: #22c55e;
+  box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.22);
+}
+
+#gp-deduper-hud .gp-hud-dot.paused {
+  background: #f59e0b;
+}
+
+#gp-deduper-hud .gp-hud-dot.done {
+  background: #3b82f6;
+}
+
+#gp-deduper-hud .gp-hud-title {
+  font-weight: 600;
+  font-size: 13px;
+  flex: 1;
+}
+
+#gp-deduper-hud .gp-hud-close {
+  background: transparent;
+  border: none;
+  color: #9ca3af;
+  font-size: 18px;
+  cursor: pointer;
+  line-height: 1;
+  padding: 0 4px;
+}
+
+#gp-deduper-hud .gp-hud-close:hover {
+  color: #ffffff;
+}
+
+#gp-deduper-hud .gp-hud-status {
+  color: #e5e7eb;
+  font-weight: 500;
+  margin-bottom: 4px;
+}
+
+#gp-deduper-hud .gp-hud-stats {
+  color: #9ca3af;
+  font-size: 12px;
+  margin-bottom: 12px;
+}
+
+#gp-deduper-hud .gp-hud-actions {
+  display: flex;
+  gap: 8px;
+}
+
+#gp-deduper-hud .gp-hud-btn {
+  flex: 1;
+  background: #2a2e39;
+  color: #f3f5f8;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+#gp-deduper-hud .gp-hud-btn:hover {
+  background: #373c4a;
+}
+
+#gp-deduper-hud .gp-hud-btn.gp-hud-primary {
+  background: #2563eb;
+  border-color: #3b82f6;
+}
+
+#gp-deduper-hud .gp-hud-btn.gp-hud-primary:hover {
+  background: #1d4ed8;
+}

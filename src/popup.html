@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Google Photos Deduper</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="popup">
+    <header class="header">
+      <div class="brand">
+        <div class="brand-icon">GP</div>
+        <div>
+          <h1>Photos Deduper</h1>
+          <p class="subtitle">95–100% Visual Duplicate Cleaner</p>
+        </div>
+      </div>
+      <span class="enc-pill" id="encPill" title="Local storage encrypted with AES-256-GCM">AES-256</span>
+    </header>
+
+    <section id="permBanner" class="warn-box hidden">
+      <div class="warn-text">Browser requires your approval to access Google Photos.</div>
+      <button id="btnGrantPerms" class="btn btn-primary btn-sm">Grant Google Photos Access</button>
+    </section>
+
+    <section class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-value" id="statActive">0</div>
+        <div class="stat-label" id="statActiveLabel">Scanned Photos</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value accent-green" id="statTrashed">0</div>
+        <div class="stat-label">Moved to Trash</div>
+      </div>
+    </section>
+
+    <section class="status-box" id="statusBox">
+      <div class="status-row">
+        <span class="status-dot" id="statusDot"></span>
+        <span class="status-text" id="statusText">Ready to scan</span>
+      </div>
+      <div class="status-sub" id="statusSub">Open photos.google.com and click Scan.</div>
+    </section>
+
+    <section class="options">
+      <label class="checkbox-row">
+        <input type="checkbox" id="chkSkipVideos" checked />
+        <span>Skip videos during scan (recommended)</span>
+      </label>
+      <label class="checkbox-row">
+        <input type="checkbox" id="chkStartFromTop" checked />
+        <span>Start scanning from top of page</span>
+      </label>
+    </section>
+
+    <section class="actions">
+      <button id="btnStartScan" class="btn btn-primary">Scan Current Google Photos Tab</button>
+      <button id="btnOpenPhotos" class="btn btn-primary hidden">Open Google Photos</button>
+      <button id="btnUnlockDash" class="btn btn-warn hidden">Unlock Encrypted Vault</button>
+
+      <div id="scanControls" class="btn-row hidden">
+        <button id="btnPauseScan" class="btn btn-secondary">Pause</button>
+        <button id="btnStopScan" class="btn btn-danger-outline">Stop Scan</button>
+      </div>
+
+      <button id="btnOpenDashboard" class="btn btn-accent">Open Review &amp; Bulk-Trash Dashboard</button>
+    </section>
+
+    <p class="tip">
+      <strong>Privacy:</strong> 100% local · AES-256-GCM encrypted storage · Zero external servers.
+      Works on Chrome, Edge, Brave, Opera, Firefox &amp; Safari.
+    </p>
+  </div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
