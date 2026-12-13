@@ -1,0 +1,31 @@
+name: Build & Test Extension
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build Chromium, Firefox, and Safari MV3 packages
+        run: node scripts/build-browsers.mjs
+
+      - name: Run engine & security test suite
+        run: node --test tests/engine.test.mjs tests/security-crossbrowser.test.mjs
+
+      - name: Upload built browser packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: google-photos-deduper-builds
+          path: dist/

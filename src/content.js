@@ -434,10 +434,12 @@
   // Single-Photo Trash Executor (Standard Google Photos UI)
   // ─────────────────────────────────────────────────────────────
 
+  const TRASH_ACTION_LABEL_RE =
+    /\b(move to trash|move to bin|delete)\b|supprimer|eliminar|löschen|elimina|excluir|удалить|삭제|削除|删除|ট্র্যাশে সরান|মুছুন/i;
   const TRASH_LABEL_RE =
     /\b(move to trash|move to bin|delete|trash|bin)\b|supprimer|eliminar|löschen|elimina|excluir|удалить|삭제|削除|删除|ট্র্যাশ|মুছুন/i;
   const EXCLUDE_TRASH_LABEL_RE =
-    /remove from album|delete permanently|empty trash|restore|undo|archive/i;
+    /remove from album|delete permanently|empty trash|restore|undo|archive|^trash$|^bin$/i;
 
   const CONFIRM_BTN_RE =
     /^(move to trash|move to bin|got it|delete|trash|bin|ok|confirm|supprimer|eliminar|löschen|elimina|excluir|удалить|삭제|削除|删除)$/i;
@@ -454,10 +456,23 @@
     'M15 4V3H9v1H4v2',
   ];
 
-  function findTrashToolbarButton() {
-    const buttons = Array.from(document.querySelectorAll('button, [role="button"]')).filter(isElementVisible);
+  function isInTopActionBar(btn) {
+    if (btn.closest('[role="dialog"], [role="alertdialog"], nav, [role="navigation"]')) {
+      return false;
+    }
+    const rect = btn.getBoundingClientRect();
+    // Action bar (both photo viewer and multi-select grid bar) is always in the top strip,
+    // strictly outside the left navigation sidebar.
+    return rect.top >= -4 && rect.top < 140 && rect.left > 140;
+  }
 
-    // Strategy 1: Semantic aria-label / data-tooltip / title match
+  function findTrashToolbarButton() {
+    // Reverse order prefers the top-most active SPA overlay layer over stale background layers
+    const buttons = Array.from(document.querySelectorAll('button, [role="button"]'))
+      .filter((b) => isElementVisible(b) && isInTopActionBar(b))
+      .reverse();
+
+    // Strategy 1: Strict action-label match ("Move to trash", "Move to bin", "Delete") in top bar
     for (const btn of buttons) {
       const label = [
         btn.getAttribute('aria-label') || '',
@@ -465,19 +480,13 @@
         btn.getAttribute('title') || '',
       ].join(' ').trim();
 
-      if (label && TRASH_LABEL_RE.test(label) && !EXCLUDE_TRASH_LABEL_RE.test(label)) {
-        // Ensure it's not inside an already-open dialog
-        if (!btn.closest('[role="dialog"], [role="alertdialog"]')) {
-          return btn;
-        }
+      if (label && TRASH_ACTION_LABEL_RE.test(label) && !EXCLUDE_TRASH_LABEL_RE.test(label)) {
+        return btn;
       }
     }
 
-    // Strategy 2: Language-independent Material Trash SVG icon inside top toolbar area (y < 140px)
+    // Strategy 2: Language-independent Material Trash SVG icon in the top action bar
     for (const btn of buttons) {
-      if (btn.closest('[role="dialog"], [role="alertdialog"]')) continue;
-      const rect = btn.getBoundingClientRect();
-      if (rect.top > 160) continue; // Photo viewer action bar is at the top of the viewport
       const paths = btn.querySelectorAll('svg path');
       for (const path of paths) {
         const d = path.getAttribute('d') || '';
@@ -567,18 +576,19 @@
     let trashBtn = null;
 
     while (Date.now() < deadline) {
-      // Check if Google Photos redirected away or shows 404/deleted notice
       const currentId = extractPhotoId(window.location.href);
       if (!currentId) {
         const bodyTxt = (document.body.innerText || '').slice(0, 800);
         if (/404|not found|can't find|doesn't exist|deleted/i.test(bodyTxt)) {
           return { ok: false, alreadyGone: true, reason: 'Photo already deleted or not found' };
         }
-      } else if (currentId !== expectedId) {
-        return {
-          ok: false,
-          reason: `Safety abort: URL photo ID (${currentId}) did not match expected (${expectedId})`,
-        };
+        await sleep(250);
+        continue;
+      }
+      if (currentId !== expectedId) {
+        // Wait briefly for SPA route transition before aborting
+        await sleep(250);
+        continue;
       }
 
       trashBtn = findTrashToolbarButton();
@@ -794,16 +804,21 @@
       return { ok: false, reason: 'Could not open batch Trash confirmation dialog' };
     }
 
-    // Wait up to 12s for batch deletion to finish (selection bar closes or toast appears)
-    const doneDeadline = Date.now() + 12000;
+    // Wait for batch deletion to finish (scales up to 90s for 1,000-photo batches!)
+    const waitMs = Math.max(15000, Math.min(90000, 12000 + expectedCount * 45));
+    const doneDeadline = Date.now() + waitMs;
+    let ticks = 0;
     while (Date.now() < doneDeadline) {
       const stillOpen = findOpenTrashDialog();
       const selCount = readTopSelectionBarCount();
       if (!stillOpen && (selCount === null || selCount === 0 || hasTrashToast())) {
-        await sleep(350);
+        await sleep(400);
         return { ok: true, detail: `Moved ${expectedCount} photos to Trash in 1 batch` };
       }
-      await sleep(200);
+      if (++ticks % 15 === 0) {
+        Promise.resolve(api.runtime.sendMessage({ type: 'HEARTBEAT' })).catch(() => {});
+      }
+      await sleep(250);
     }
 
     return { ok: false, reason: 'Timed out waiting for batch Trash completion' };
@@ -813,7 +828,7 @@
    * Scroll the Google Photos grid, check matching target photo checkboxes, and
    * trash them in fast batches of up to `batchSize` (default 100) at once!
    */
-  async function runGridBatchTrash(targetIdsArray, batchSize = 100) {
+  async function runGridBatchTrash(targetIdsArray, batchSize = 1000) {
     if (batchTrashing) {
       return { ok: false, reason: 'Batch trash is already running on this tab.' };
     }
@@ -1054,7 +1069,7 @@
         return true;
 
       case 'CONTENT_BATCH_TRASH_GRID':
-        runGridBatchTrash(msg.targetIds || [], msg.batchSize || 100)
+        runGridBatchTrash(msg.targetIds || [], msg.batchSize || 1000)
           .then((res) => sendResponse(res))
           .catch((err) => sendResponse({ ok: false, reason: err?.message || String(err) }));
         return true;

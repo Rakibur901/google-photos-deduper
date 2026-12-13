@@ -37,6 +37,7 @@ import {
   isTrustedGooglePhotosUrl,
   isTrustedGoogleThumbUrl,
   stripThumbParams,
+  extractAccountPrefix,
 } from './lib/url-utils.js';
 
 // ─────────────────────────────────────────────────────────────
@@ -602,41 +603,60 @@ async function sendTrashCommandWithRetry(tabId, expectedId) {
   return { ok: false, reason: 'No response from Google Photos tab' };
 }
 
-async function findGooglePhotosGridTab() {
-  const isGridUrl = (url) => {
-    if (typeof url !== 'string' || !url.startsWith('https://photos.google.com/')) return false;
-    // Exclude single-photo viewer tabs (/photo/...)
-    return !/\/photo\/[A-Za-z0-9_-]{8,}/.test(url);
+async function findGooglePhotosGridTab(accountPrefix = '') {
+  const normalizedPrefix = accountPrefix && /^\/u\/\d+$/.test(accountPrefix) ? accountPrefix : '';
+
+  const isValidLibraryGridUrl = (url) => {
+    if (typeof url !== 'string') return false;
+    try {
+      const u = new URL(url);
+      if (u.protocol !== 'https:' || u.hostname !== 'photos.google.com') return false;
+      const p = u.pathname;
+      // Ensure same Google account (/u/N) when a secondary account is used
+      const tabPrefix = extractAccountPrefix(url);
+      if (normalizedPrefix && tabPrefix !== normalizedPrefix) return false;
+      if (!normalizedPrefix && tabPrefix && tabPrefix !== '/u/0') return false;
+
+      // Strictly exclude non-library pages (Trash, Bin, Settings, Single Photo Viewer, Locked Folder, etc.)
+      if (/\/(photo|trash|bin|settings|lockedfolder|quotamanagement|sharing|updates|partner|explore)\b/i.test(p)) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
   };
 
-  // 1. Prefer the exact Google Photos tab the user scanned
+  // 1. Prefer the exact Google Photos library tab the user scanned
   if (lastScannedTabId) {
     const t = await getTabSafe(lastScannedTabId);
-    if (t && isGridUrl(t.url)) {
+    if (t && isValidLibraryGridUrl(t.url)) {
       return { tab: t, created: false };
     }
   }
 
-  // 2. Otherwise reuse any open photos.google.com timeline/album/search tab
+  // 2. Otherwise reuse any open photos.google.com main library/album/search tab for the SAME account
   const tabs = await ext.tabs.query({ url: 'https://photos.google.com/*' });
-  const gridTab = tabs.find((t) => isGridUrl(t.url));
+  const gridTab = tabs.find((t) => isValidLibraryGridUrl(t.url));
   if (gridTab) {
     return { tab: gridTab, created: false };
   }
 
-  // 3. Otherwise open a fresh Google Photos library tab
-  const created = await ext.tabs.create({ url: 'https://photos.google.com/', active: false });
-  await waitForTabComplete(created.id, 15000);
-  await sleep(900);
+  // 3. Otherwise open the user's exact Google Photos library (preserving /u/N account!)
+  const libraryUrl = `https://photos.google.com${normalizedPrefix}/`;
+  const created = await ext.tabs.create({ url: libraryUrl, active: true });
+  await waitForTabComplete(created.id, 18000);
+  await sleep(1400);
   return { tab: created, created: true };
 }
 
 /**
- * Fast 4-tab parallel fallback runner for single-test mode OR any leftover items
+ * Reliable 2-tab parallel fallback runner for single-test mode OR any leftover items
  * not found on the current Google Photos grid view (e.g. from another album).
+ * Uses concurrency=2 with one automatic retry to avoid browser throttling & rate limits.
  */
 async function runParallelTabFallback(items, testSingle = false) {
-  const concurrency = testSingle ? 1 : Math.min(4, items.length);
+  const concurrency = testSingle ? 1 : Math.min(2, items.length);
   const queue = [...items];
   const openedTabs = [];
 
@@ -658,27 +678,42 @@ async function runParallelTabFallback(items, testSingle = false) {
           : `Parallel cleanup (${concurrency} tabs): ${trashState.completed} / ${trashState.total} trashed...`;
         broadcastStateNow();
 
-        if (!tabId) {
-          const tab = await ext.tabs.create({
-            url: item.url,
-            active: Boolean(testSingle),
-          });
-          tabId = tab.id;
-          openedTabs.push(tabId);
-          trashState.workerTabIds = [...openedTabs];
-        } else {
-          const existing = await getTabSafe(tabId);
-          if (!existing) break;
-          await ext.tabs.update(tabId, { url: item.url });
+        let result = { ok: false, reason: 'Failed to load tab' };
+
+        for (let attempt = 0; attempt < 2 && !trashState.stopped; attempt++) {
+          if (!tabId) {
+            const tab = await ext.tabs.create({
+              url: item.url,
+              active: Boolean(testSingle),
+            });
+            tabId = tab.id;
+            openedTabs.push(tabId);
+            trashState.workerTabIds = [...openedTabs];
+          } else {
+            const existing = await getTabSafe(tabId);
+            if (!existing) {
+              const tab = await ext.tabs.create({ url: item.url, active: Boolean(testSingle) });
+              tabId = tab.id;
+              openedTabs.push(tabId);
+              trashState.workerTabIds = [...openedTabs];
+            } else {
+              await ext.tabs.update(tabId, { url: item.url });
+            }
+          }
+
+          const loaded = await waitForTabComplete(tabId, 16000);
+          if (!loaded || trashState.stopped) break;
+
+          await sleep(attempt === 0 ? 550 : 900);
+          if (trashState.stopped) break;
+
+          result = await sendTrashCommandWithRetry(tabId, item.id);
+          if (result.ok || result.alreadyGone) break;
+          // Retry once on transient dialog/timing errors
+          await sleep(500);
         }
 
-        const loaded = await waitForTabComplete(tabId, 14000);
-        if (!loaded || trashState.stopped) break;
-
-        await sleep(300);
         if (trashState.stopped) break;
-
-        const result = await sendTrashCommandWithRetry(tabId, item.id);
 
         if (result.ok) {
           await updatePhotoFields(item.id, { status: 'trashed', trashedAt: Date.now() });
@@ -710,7 +745,7 @@ async function runParallelTabFallback(items, testSingle = false) {
 
         broadcastStateNow();
         if (queue.length > 0 && !trashState.stopped) {
-          await sleep(250);
+          await sleep(350);
         }
       }
     } finally {
@@ -733,11 +768,14 @@ async function runBulkTrashOrchestrator(items, testSingle = false) {
       return;
     }
 
+    // Preserve exact Google account prefix (/u/2, etc.) from the selected photo URLs!
+    const accountPrefix = extractAccountPrefix(items[0].url);
+
     // Phase 1: Fast In-Grid Batch Multi-Select (up to 100 photos in 1 click!)
-    trashState.statusText = `Fast Batch Mode: selecting up to ${items.length} duplicates on Google Photos...`;
+    trashState.statusText = `Fast Batch Mode: opening Google Photos${accountPrefix} library to select up to ${items.length} duplicates...`;
     broadcastStateNow();
 
-    const found = await findGooglePhotosGridTab();
+    const found = await findGooglePhotosGridTab(accountPrefix);
     gridTabId = found.tab.id;
     createdGridTab = found.created;
     trashState.gridTabId = gridTabId;
@@ -751,7 +789,7 @@ async function runBulkTrashOrchestrator(items, testSingle = false) {
         const batchResult = await ext.tabs.sendMessage(gridTabId, {
           type: 'CONTENT_BATCH_TRASH_GRID',
           targetIds: items.map((x) => x.id),
-          batchSize: 100,
+          batchSize: 1000,
         });
 
         const trashedSet = new Set(batchResult?.trashedIds || []);
@@ -779,9 +817,9 @@ async function runBulkTrashOrchestrator(items, testSingle = false) {
     }
     trashState.gridTabId = null;
 
-    // Phase 2: Fast 4-tab parallel fallback ONLY for leftovers not on that grid view
+    // Phase 2: Reliable 2-tab parallel fallback ONLY for leftovers not on that grid view
     if (!trashState.stopped && remainingItems.length > 0) {
-      trashState.statusText = `Finishing ${remainingItems.length} remaining photo(s) with 4 parallel tabs...`;
+      trashState.statusText = `Finishing ${remainingItems.length} remaining photo(s) with 2 parallel tabs...`;
       broadcastStateNow();
       await runParallelTabFallback(remainingItems, false);
     }
